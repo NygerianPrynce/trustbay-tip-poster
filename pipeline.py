@@ -143,6 +143,17 @@ def guess_title(transcript: str) -> str:
     return f"Check Your {word.title()}"
 
 
+def build_caption(cfg: dict, tip_no: int, title: str, body: str, extra_tags: list[str] | None = None) -> str:
+    tags = cfg.get("hashtags", "").split()
+    for t in extra_tags or []:
+        t = "#" + re.sub(r"[^A-Za-z0-9]", "", t)
+        if len(t) > 2 and t.lower() not in {x.lower() for x in tags}:
+            tags.append(t)
+    book = f"Book your home inspection: {cfg['website']}" if cfg.get("website") else ""
+    parts = [f"{cfg['series_name'].title()} #{tip_no}: {title}", body.strip(), book, " ".join(tags)]
+    return "\n\n".join(p for p in parts if p)
+
+
 def write_copy(transcript: str, tip_no: int, cfg: dict, title_hint: str | None) -> dict:
     """Return {'title', 'caption'}; uses Claude if an API key is configured."""
     hashtags = cfg.get("hashtags", "")
@@ -185,21 +196,15 @@ def write_copy(transcript: str, tip_no: int, cfg: dict, title_hint: str | None) 
                 data = json.loads(text)
                 title = data["title"].strip()
                 caption = data["caption"].strip()
-                return {
-                    "title": title,
-                    "caption": f"{cfg['series_name'].title()} #{tip_no}: {title}\n\n{caption}\n\n{hashtags}".strip(),
-                }
+                return {"title": title, "caption": build_caption(cfg, tip_no, title, caption)}
         except Exception as e:  # fall through to template
             print(f"Claude copywriting failed, using template: {e}")
 
     title = (title_hint or "").strip() or guess_title(transcript)
     sentences = re.split(r"(?<=[.!?])\s+", transcript.strip())
     summary = " ".join(sentences[:3]).strip()
-    caption = (
-        f"{cfg['series_name'].title()} #{tip_no}: {title}\n\n{summary}\n\n"
-        "Follow for more tips before you buy your next home! 🏡\n\n" + hashtags
-    ).strip()
-    return {"title": title, "caption": caption}
+    body = (summary + "\n\nFollow for more tips before you buy your next home! 🏡").strip()
+    return {"title": title, "caption": build_caption(cfg, tip_no, title, body)}
 
 
 # --------------------------------------------------------------------------- drawing helpers
@@ -550,7 +555,8 @@ def build_overlay_track(words: list[Word], dur: float, end_card: float, ov: Over
     times = [t for i, t in enumerate(times) if i == 0 or t - times[i - 1] > 1 / FPS / 2]
 
     frames_dir = work / "overlay"
-    frames_dir.mkdir(exist_ok=True)
+    shutil.rmtree(frames_dir, ignore_errors=True)
+    frames_dir.mkdir()
     seen: dict[str, str] = {}
     entries = []
     for a, b in zip(times, times[1:]):
@@ -591,73 +597,207 @@ def build_overlay_track(words: list[Word], dur: float, end_card: float, ov: Over
     return lst
 
 
+# --------------------------------------------------------------------------- edit plan + render
+
+@dataclass
+class Segment:
+    """A piece of the original clip to keep (source seconds), with an optional punch-in."""
+    start: float
+    end: float
+    zoom: float = 1.0
+    fx: float = 0.5  # where to zoom: 0 = left/top, 1 = right/bottom
+    fy: float = 0.5
+
+
+@dataclass
+class Plan:
+    segments: list[Segment]
+    title: str
+    caption: str
+    rotate: int = 0
+    brightness: float = 0.0
+    contrast: float = 1.0
+    saturation: float = 1.0
+    word_fixes: dict[int, str] = field(default_factory=dict)
+    hidden_words: set[int] = field(default_factory=set)
+
+
+@dataclass
+class Job:
+    video: Path
+    out: Path
+    work: Path
+    info: dict
+    words: list[Word]
+    cfg: dict
+    tip_no: int
+    title_hint: str | None
+    progress: object = None
+
+    @property
+    def transcript(self) -> str:
+        return " ".join(w.text for w in self.words)
+
+
+def even(x: float) -> int:
+    return max(2, int(round(x / 2)) * 2)
+
+
+def snap(t: float) -> float:
+    return round(t * FPS) / FPS
+
+
+def clean_segments(segs: list[Segment], duration: float) -> list[Segment]:
+    out: list[Segment] = []
+    for sg in sorted(segs, key=lambda x: x.start):
+        a, b = snap(max(0.0, sg.start)), snap(min(duration, sg.end))
+        if out and a < out[-1].end:
+            a = out[-1].end
+        if b - a >= 0.2:
+            out.append(Segment(a, b, min(1.35, max(1.0, sg.zoom)),
+                               min(1.0, max(0.0, sg.fx)), min(1.0, max(0.0, sg.fy))))
+    if not out:
+        raise ValueError("The edit keeps nothing.")
+    return out
+
+
+def default_plan(job: Job) -> Plan:
+    """No-AI edit: trim the dead air at the start and end."""
+    words, dur = job.words, job.info["duration"]
+    t0 = max(0.0, words[0].start - 0.15) if words else 0.0
+    t1 = min(dur, words[-1].end + 0.6) if words else dur
+    if t1 - t0 < 3:
+        t0, t1 = 0.0, dur
+    copy = write_copy(job.transcript, job.tip_no, job.cfg, job.title_hint)
+    return Plan([Segment(t0, t1)], copy["title"], copy["caption"])
+
+
+def has_audio(path: Path) -> bool:
+    return bool(run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                     "stream=index", "-of", "csv=p=0", str(path)]).strip())
+
+
+def frames_at(video: Path, times: list[float], width: int = 480) -> list[bytes]:
+    """JPEG stills at the given seconds."""
+    out = []
+    for t in times:
+        p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0, t):.3f}", "-i", str(video),
+                            "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "5",
+                            "-f", "image2pipe", "-c:v", "mjpeg", "-"], capture_output=True)
+        out.append(p.stdout)
+    return out
+
+
+def render(plan: Plan, job: Job) -> dict:
+    cfg, info = job.cfg, job.info
+    segs = clean_segments(plan.segments, info["duration"])
+
+    # captions follow the cut: move every kept word onto the new timeline
+    out_words: list[Word] = []
+    offset = 0.0
+    for sg in segs:
+        for i, w in enumerate(job.words):
+            if i in plan.hidden_words:
+                continue
+            if sg.start <= (w.start + w.end) / 2 < sg.end:
+                out_words.append(Word(offset + max(0.0, w.start - sg.start),
+                                      offset + min(sg.end, w.end) - sg.start,
+                                      plan.word_fixes.get(i, w.text)))
+        offset += sg.end - sg.start
+    dur = offset
+    end_card = float(cfg.get("end_card_seconds", 3.5))
+    total = dur + end_card
+
+    sw, sh = info["width"], info["height"]
+    if plan.rotate in (90, 270):
+        sw, sh = sh, sw
+    ew, eh = even(sw), even(sh)
+    layout = make_layout(ew, eh)
+    log("Designing the captions…", job.progress)
+    ov = Overlays(cfg, job.tip_no, plan.title, layout)
+    lst = build_overlay_track(out_words, dur, end_card, ov, cfg, job.work)
+
+    log("Putting the video together…", job.progress)
+    tonemap = "scale=in_color_matrix=auto:out_color_matrix=bt709:in_range=auto:out_range=tv"
+    rot = {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(plan.rotate, "")
+    b = min(0.2, max(-0.2, plan.brightness))
+    c = min(1.4, max(0.7, plan.contrast))
+    sat = min(1.5, max(0.6, plan.saturation))
+    color = f"eq=brightness={b:.3f}:contrast={c:.3f}:saturation={sat:.3f}," if (b, c, sat) != (0, 1, 1) else ""
+    inside = [f"gte(t,{sg.start:.4f})*lt(t,{sg.end:.4f})" for sg in segs]
+    keep = "+".join(inside)
+    zoom = "1" + "".join(f"+{x}*{sg.zoom - 1:.4f}" for x, sg in zip(inside, segs) if sg.zoom > 1)
+    fx = "0.5" + "".join(f"+{x}*{sg.fx - 0.5:.4f}" for x, sg in zip(inside, segs) if sg.zoom > 1)
+    fy = "0.5" + "".join(f"+{x}*{sg.fy - 0.5:.4f}" for x, sg in zip(inside, segs) if sg.zoom > 1)
+    L = layout
+    vf = (f"[0:v]setpts=PTS-STARTPTS,{tonemap},{rot}{color}fps={FPS},select='{keep}',"
+          f"scale=w='trunc(iw*({zoom})/2)*2':h='trunc(ih*({zoom})/2)*2':eval=frame,"
+          f"crop={ew}:{eh}:x='(in_w-out_w)*({fx})':y='(in_h-out_h)*({fy})',"
+          f"setpts=N/{FPS}/TB,tpad=stop_mode=clone:stop_duration={end_card:.2f},split[a][b];"
+          f"[a]scale=540:960:force_original_aspect_ratio=increase,crop=540:960,boxblur=20:3,"
+          f"scale={W}:{H},eq=brightness=-0.25:saturation=0.9[bg];"
+          f"[b]scale={L.video_w}:{L.video_h},setsar=1[fg];"
+          f"[bg][fg]overlay={L.video_x}:{L.video_y}[base];"
+          "[1:v]format=rgba[ov];[base][ov]overlay=0:0:format=auto,format=yuv420p[v];")
+    audio_in = "0:a:0" if has_audio(job.video) else "2:a"
+    n = len(segs)
+    vf += f"[{audio_in}]asetpts=PTS-STARTPTS,aresample=48000,asplit={n}" + "".join(f"[s{k}]" for k in range(n)) + ";"
+    for k, sg in enumerate(segs):  # tiny fades at every cut so there are no clicks
+        ln = sg.end - sg.start
+        vf += (f"[s{k}]atrim=start={sg.start:.4f}:end={sg.end:.4f},asetpts=PTS-STARTPTS,"
+               f"afade=t=in:d=0.015,afade=t=out:st={max(0, ln - 0.02):.4f}:d=0.02[c{k}];")
+    vf += "".join(f"[c{k}]" for k in range(n)) + f"concat=n={n}:v=0:a=1,"
+    vf += (f"afade=t=out:st={max(0, dur - 0.4):.3f}:d=0.4,loudnorm=I=-14:TP=-1.5:LRA=11,"
+           f"aresample=48000,apad=whole_dur={total:.3f}[aout]")
+
+    final = job.out / "final.mp4"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(job.video),
+           "-f", "concat", "-safe", "0", "-i", str(lst)]
+    if audio_in == "2:a":
+        cmd += ["-f", "lavfi", "-t", f"{info['duration']:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+    cmd += ["-filter_complex", vf, "-map", "[v]", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high",
+            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+            "-t", f"{total:.3f}", str(final)]
+    run(cmd)
+
+    cover = job.out / "cover.jpg"
+    run(["ffmpeg", "-v", "error", "-y", "-i", str(final), "-frames:v", "1", "-q:v", "2", str(cover)])
+    return {"tip_no": job.tip_no, "title": plan.title, "caption": plan.caption,
+            "transcript": " ".join(w.text for w in out_words), "duration": round(total, 2),
+            "speech_seconds": round(dur, 2), "segments": [vars(sg) for sg in segs],
+            "video": str(final), "cover": str(cover)}
+
+
 # --------------------------------------------------------------------------- main entry
 
 def process(video_path: str | Path, out_dir: str | Path, tip_no: int,
             title_hint: str | None = None, progress=None) -> dict:
-    video = Path(video_path)
     out = Path(out_dir)
     work = out / "work"
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
-    cfg = load_config()
+    video = Path(video_path)
 
     log("Checking the video…", progress)
     info = probe(video)
-
     log("Listening and writing captions…", progress)
     words = transcribe(video, work)
-    transcript = " ".join(w.text for w in words)
+    job = Job(video, out, work, info, words, load_config(), tip_no, title_hint, progress)
 
-    # trim dead air at start / end
-    t0 = max(0.0, words[0].start - 0.15) if words else 0.0
-    t1 = min(info["duration"], words[-1].end + 0.6) if words else info["duration"]
-    if t1 - t0 < 3:
-        t0, t1 = 0.0, info["duration"]
-    for w in words:
-        w.start -= t0
-        w.end -= t0
-    dur = t1 - t0
+    meta = None
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        try:
+            import editor_agent
+            meta = editor_agent.edit(job)
+        except Exception as e:  # never lose a video because the AI editor failed
+            print(f"AI editor failed, using the standard edit: {e!r}", flush=True)
+    if meta is None:
+        meta = render(default_plan(job), job)
+        meta["edited_by"] = "standard"
 
-    log("Writing the title and post text…", progress)
-    copy = write_copy(transcript, tip_no, cfg, title_hint)
-
-    log("Designing the cover and captions…", progress)
-    layout = make_layout(info["width"], info["height"])
-    ov = Overlays(cfg, tip_no, copy["title"], layout)
-    end_card = float(cfg.get("end_card_seconds", 3.5))
-    lst = build_overlay_track(words, dur, end_card, ov, cfg, work)
-    total = dur + end_card
-
-    log("Putting the final video together…", progress)
-    final = out / "final.mp4"
-    tonemap = "scale=in_color_matrix=auto:out_color_matrix=bt709:in_range=auto:out_range=tv"
-    L = layout
-    vf = (f"[0:v]{tonemap},fps={FPS},tpad=stop_mode=clone:stop_duration={end_card:.2f},split[a][b];"
-          f"[a]scale=540:960:force_original_aspect_ratio=increase,crop=540:960,boxblur=20:3,"
-          f"scale={W}:{H},eq=brightness=-0.25:saturation=0.9[bg];"
-          f"[b]scale={L.video_w}:{L.video_h},setsar=1[fg];"
-          f"[bg][fg]overlay={L.video_x}:{L.video_y}[base];")
-    vf += "[1:v]format=rgba[ov];[base][ov]overlay=0:0:format=auto,format=yuv420p[v]"
-    af = (f"afade=t=in:d=0.05,afade=t=out:st={max(0, dur - 0.4):.3f}:d=0.4,"
-          f"loudnorm=I=-14:TP=-1.5:LRA=11,apad=whole_dur={total:.3f}")
-    run(["ffmpeg", "-v", "error", "-y",
-         "-ss", f"{t0:.3f}", "-to", f"{t1:.3f}", "-i", str(video),
-         "-f", "concat", "-safe", "0", "-i", str(lst),
-         "-filter_complex", vf, "-map", "[v]", "-map", "0:a:0?",
-         "-af", af, "-ar", "48000",
-         "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high",
-         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-         "-t", f"{total:.3f}", str(final)])
-
-    cover = out / "cover.jpg"
-    run(["ffmpeg", "-v", "error", "-y", "-i", str(final), "-frames:v", "1", "-q:v", "2", str(cover)])
-
-    meta = {"tip_no": tip_no, "title": copy["title"], "caption": copy["caption"],
-            "transcript": transcript, "duration": round(total, 2),
-            "video": str(final), "cover": str(cover)}
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
     shutil.rmtree(work, ignore_errors=True)
     log("Video ready!", progress)
