@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Post a Tip</title>
+<style>
+  :root { --navy:#040608; --gold:#59BB48; --ink:#1b1f24; --muted:#5d6670; --bg:#f5f5f5; --ok:#1f7a3f; --bad:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background:var(--bg); color:var(--ink); font-size:19px; line-height:1.45; }
+  header { background:var(--navy); color:#fff; padding:22px 20px; text-align:center; }
+  header h1 { margin:0; font-size:26px; letter-spacing:.3px; }
+  .brand { display:flex; align-items:center; justify-content:center; gap:10px; font-weight:700; letter-spacing:1px; color:#fff; margin-bottom:10px; font-size:18px; }
+  .brand img { width:30px; height:30px; }
+  header p { margin:4px 0 0; color:#84C86A; font-size:16px; }
+  main { max-width:560px; margin:0 auto; padding:22px 18px 60px; }
+  .card { background:#fff; border-radius:18px; padding:22px; box-shadow:0 1px 3px rgba(0,0,0,.08); margin-bottom:18px; }
+  .step-label { font-weight:700; font-size:15px; text-transform:uppercase; letter-spacing:.8px; color:var(--muted); margin-bottom:10px; }
+  .pick { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px;
+          border:3px dashed #c8c2b4; border-radius:16px; padding:34px 16px; cursor:pointer; text-align:center; }
+  .pick:hover { border-color:var(--navy); }
+  .pick strong { font-size:22px; }
+  .pick span { color:var(--muted); font-size:16px; }
+  .pick.has-file { border-style:solid; border-color:var(--ok); background:#f1f8f3; }
+  input[type=file] { display:none; }
+  .go { width:100%; border:0; border-radius:4px; padding:22px; font-size:24px; font-weight:800;
+        background:var(--gold); color:#000; cursor:pointer; }
+  .go:disabled { opacity:.45; cursor:not-allowed; }
+  details { margin-top:14px; font-size:16px; color:var(--muted); }
+  details summary { cursor:pointer; }
+  label.opt { display:block; margin-top:12px; color:var(--ink); }
+  label.opt input[type=text], label.opt input[type=number] { width:100%; font-size:18px; padding:12px; border:1px solid #ccc; border-radius:10px; margin-top:6px; }
+  .bar { height:16px; background:#e6e1d6; border-radius:10px; overflow:hidden; margin:12px 0; }
+  .bar div { height:100%; width:100%; background:var(--navy); transform:scaleX(0); transform-origin:left; transition:transform .3s; }
+  #status-text { font-size:21px; font-weight:700; }
+  .spinner { display:inline-block; width:18px; height:18px; border:3px solid #ccc; border-top-color:var(--navy);
+             border-radius:50%; animation:spin 1s linear infinite; vertical-align:-3px; margin-right:8px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  video { width:100%; border-radius:14px; background:#000; margin-top:12px; max-height:70vh; }
+  ul.posts { list-style:none; padding:0; margin:12px 0 0; }
+  ul.posts li { padding:10px 0; border-top:1px solid #eee; font-size:17px; }
+  .ok { color:var(--ok); font-weight:700; } .bad { color:var(--bad); font-weight:700; }
+  .note { background:#fff6d6; border-radius:12px; padding:12px 14px; font-size:16px; margin-top:12px; }
+  .err { background:#fdecea; color:var(--bad); }
+  pre.caption { white-space:pre-wrap; font-family:inherit; font-size:16px; background:#f7f7f7; border-radius:10px; padding:12px; }
+  a.btn { display:inline-block; margin-top:12px; padding:12px 18px; border-radius:12px; background:var(--navy); color:#fff; text-decoration:none; font-weight:700; font-size:17px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="/static/logo.png" alt="">TRUSTBAY</div>
+  <h1>Post a Home Buyer Tip</h1>
+  <p>Next up: Tip #<span id="next-tip">{{ next_tip }}</span></p>
+</header>
+<main>
+  {% if not ready %}
+  <div class="note">Posting isn't connected yet, so videos will be made but not posted. You can still download them.</div>
+  {% endif %}
+
+  <form id="form" class="card">
+    <div class="step-label">Step 1</div>
+    <label class="pick" id="pick">
+      <input type="file" name="video" id="video" accept="video/*">
+      <strong id="pick-title">Tap to choose your video</strong>
+      <span id="pick-sub">Pick the clip you just recorded</span>
+    </label>
+
+    <div class="step-label" style="margin-top:22px">Step 2</div>
+    <button class="go" id="go" type="submit" disabled>{% if ready %}Make it &amp; Post it{% else %}Make my video{% endif %}</button>
+
+    <details>
+      <summary>Extra options (not needed)</summary>
+      <label class="opt">What is this tip about? (optional)
+        <input type="text" name="title" placeholder="e.g. Test your door stops">
+      </label>
+      <label class="opt">Tip number
+        <input type="number" name="tip" min="1" value="{{ next_tip }}">
+      </label>
+      <label class="opt"><input type="checkbox" id="nopost"> Just make the video, don't post it</label>
+    </details>
+  </form>
+
+  <section id="progress" class="card hidden">
+    <div id="status-text"><span class="spinner"></span><span id="step">Uploading…</span></div>
+    <div class="bar"><div id="bar"></div></div>
+    <div style="color:var(--muted);font-size:16px">This takes about a minute. You can leave this page open.</div>
+  </section>
+
+  <section id="result" class="card hidden">
+    <div id="result-title" style="font-size:22px;font-weight:800"></div>
+    <div id="warning" class="note hidden"></div>
+    <ul class="posts" id="posts"></ul>
+    <video id="preview" controls playsinline></video>
+    <a class="btn" id="download" href="#">Download video</a>
+    <details><summary>Post text</summary><pre class="caption" id="caption"></pre></details>
+    <a class="btn" href="/" style="background:var(--gold);color:#000">Post another tip</a>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const input = $('video'), go = $('go');
+input.addEventListener('change', () => {
+  const f = input.files[0];
+  if (!f) return;
+  $('pick').classList.add('has-file');
+  $('pick-title').textContent = '✓ Video chosen';
+  $('pick-sub').textContent = f.name + ' · ' + (f.size / 1048576).toFixed(0) + ' MB';
+  go.disabled = false;
+});
+
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const fd = new FormData($('form'));
+  fd.set('post', $('nopost').checked ? '0' : '1');
+  $('form').classList.add('hidden');
+  $('progress').classList.remove('hidden');
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/upload');
+  xhr.upload.onprogress = ev => {
+    if (ev.lengthComputable) {
+      const p = ev.loaded / ev.total;
+      $('bar').style.transform = `scaleX(${p * 0.4})`;
+      $('step').textContent = 'Uploading… ' + Math.round(p * 100) + '%';
+    }
+  };
+  xhr.onload = () => {
+    let body = {};
+    try { body = JSON.parse(xhr.responseText); } catch {}
+    if (xhr.status !== 200) return fail(body.error || 'Upload failed. Please try again.');
+    poll(body.job);
+  };
+  xhr.onerror = () => fail('Lost connection while uploading. Please try again.');
+  xhr.send(fd);
+});
+
+const steps = ['Checking', 'Listening', 'Writing', 'Designing', 'Putting', 'Video ready', 'Uploading the video', 'Sending'];
+function poll(id) {
+  fetch('/status/' + id).then(r => r.json()).then(j => {
+    $('step').textContent = j.step || 'Working…';
+    const i = steps.findIndex(s => (j.step || '').startsWith(s));
+    if (i >= 0) $('bar').style.transform = `scaleX(${0.4 + (i + 1) / steps.length * 0.6})`;
+    if (j.status === 'working') return setTimeout(() => poll(id), 1500);
+    if (j.status === 'error') return fail(j.error);
+    done(j);
+  }).catch(() => setTimeout(() => poll(id), 3000));
+}
+
+function done(j) {
+  $('progress').classList.add('hidden');
+  $('result').classList.remove('hidden');
+  const posts = j.posts || [];
+  const allOk = posts.length && posts.every(p => p.ok);
+  $('result-title').textContent = allOk ? '🎉 Posted! Tip #' + j.meta.tip_no + ' is on its way.'
+                                        : 'Tip #' + j.meta.tip_no + ': ' + j.meta.title;
+  if (j.warning) { $('warning').textContent = j.warning; $('warning').classList.remove('hidden'); }
+  posts.forEach(p => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="${p.ok ? 'ok' : 'bad'}">${p.ok ? '✓' : '✗'}</span> `;
+    li.append(p.channel + ' — ' + p.message);
+    $('posts').append(li);
+  });
+  $('preview').src = j.video_url;
+  $('preview').poster = j.cover_url;
+  $('download').href = j.video_url + '?dl=1';
+  $('caption').textContent = j.meta.caption;
+}
+
+function fail(msg) {
+  $('progress').classList.add('hidden');
+  $('result').classList.remove('hidden');
+  $('result-title').textContent = 'Something went wrong';
+  $('warning').textContent = msg;
+  $('warning').classList.add('err');
+  $('warning').classList.remove('hidden');
+  ['preview', 'download'].forEach(id => $(id).classList.add('hidden'));
+}
+</script>
+</body>
+</html>

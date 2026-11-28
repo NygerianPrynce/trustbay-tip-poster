@@ -1,0 +1,6 @@
+flask
+pillow
+boto3
+requests
+anthropic
+python-dotenv

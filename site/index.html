@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Post a Tip</title>
+<link rel="icon" href="logo.png">
+<link rel="apple-touch-icon" href="logo.png">
+<meta name="apple-mobile-web-app-title" content="Post a Tip">
+<style>
+  :root { --navy:#040608; --gold:#59BB48; --ink:#1b1f24; --muted:#5d6670; --bg:#f5f5f5; --ok:#1f7a3f; --bad:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background:var(--bg); color:var(--ink); font-size:19px; line-height:1.45; }
+  header { background:var(--navy); color:#fff; padding:22px 20px; text-align:center; }
+  header h1 { margin:0; font-size:26px; letter-spacing:.3px; }
+  .brand { display:flex; align-items:center; justify-content:center; gap:10px; font-weight:700; letter-spacing:1px; color:#fff; margin-bottom:10px; font-size:18px; }
+  .brand img { width:30px; height:30px; }
+  header p { margin:4px 0 0; color:#84C86A; font-size:16px; }
+  main { max-width:560px; margin:0 auto; padding:22px 18px 60px; }
+  .card { background:#fff; border-radius:18px; padding:22px; box-shadow:0 1px 3px rgba(0,0,0,.08); margin-bottom:18px; }
+  .step-label { font-weight:700; font-size:15px; text-transform:uppercase; letter-spacing:.8px; color:var(--muted); margin-bottom:10px; }
+  .pick { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px;
+          border:3px dashed #c8c2b4; border-radius:16px; padding:34px 16px; cursor:pointer; text-align:center; }
+  .pick:hover { border-color:var(--navy); }
+  .pick strong { font-size:22px; }
+  .pick span { color:var(--muted); font-size:16px; }
+  .pick.has-file { border-style:solid; border-color:var(--ok); background:#f1f8f3; }
+  input[type=file] { display:none; }
+  .go { width:100%; border:0; border-radius:4px; padding:22px; font-size:24px; font-weight:800;
+        background:var(--gold); color:#000; cursor:pointer; }
+  .go:disabled { opacity:.45; cursor:not-allowed; }
+  details { margin-top:14px; font-size:16px; color:var(--muted); }
+  details summary { cursor:pointer; }
+  label.opt { display:block; margin-top:12px; color:var(--ink); }
+  label.opt input[type=text], label.opt input[type=number], label.opt input[type=password] { width:100%; font-size:18px; padding:12px; border:1px solid #ccc; border-radius:10px; margin-top:6px; }
+  .bar { height:16px; background:#e6e1d6; border-radius:10px; overflow:hidden; margin:12px 0; }
+  .bar div { height:100%; width:100%; background:var(--navy); transform:scaleX(0); transform-origin:left; transition:transform .3s; }
+  #status-text { font-size:21px; font-weight:700; }
+  .spinner { display:inline-block; width:18px; height:18px; border:3px solid #ccc; border-top-color:var(--navy);
+             border-radius:50%; animation:spin 1s linear infinite; vertical-align:-3px; margin-right:8px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  video { width:100%; border-radius:14px; background:#000; margin-top:12px; max-height:70vh; }
+  ul.posts { list-style:none; padding:0; margin:12px 0 0; }
+  ul.posts li { padding:10px 0; border-top:1px solid #eee; font-size:17px; }
+  .ok { color:var(--ok); font-weight:700; } .bad { color:var(--bad); font-weight:700; }
+  .note { background:#fff6d6; border-radius:12px; padding:12px 14px; font-size:16px; margin-top:12px; }
+  .err { background:#fdecea; color:var(--bad); }
+  pre.caption { white-space:pre-wrap; font-family:inherit; font-size:16px; background:#f7f7f7; border-radius:10px; padding:12px; }
+  a.btn { display:inline-block; margin-top:12px; padding:12px 18px; border-radius:12px; background:var(--navy); color:#fff; text-decoration:none; font-weight:700; font-size:17px; }
+  .muted { color:var(--muted); font-size:16px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="logo.png" alt="">TRUSTBAY</div>
+  <h1>Post a Home Buyer Tip</h1>
+  <p>Next up: Tip #<span id="next-tip">…</span></p>
+</header>
+<main>
+  <section id="setup" class="card hidden">
+    <div class="step-label">One-time setup</div>
+    <p style="margin-top:0">This phone isn't connected yet. Open the setup link you were sent, or paste the key here.</p>
+    <label class="opt">Key
+      <input type="password" id="key" autocomplete="off" placeholder="github_pat_…">
+    </label>
+    <button class="go" id="save-key" type="button" style="margin-top:16px">Save</button>
+  </section>
+
+  <form id="form" class="card hidden">
+    <div class="step-label">Step 1</div>
+    <label class="pick" id="pick">
+      <input type="file" name="video" id="video" accept="video/*">
+      <strong id="pick-title">Tap to choose your video</strong>
+      <span id="pick-sub">Pick the clip you just recorded</span>
+    </label>
+
+    <div class="step-label" style="margin-top:22px">Step 2</div>
+    <button class="go" id="go" type="submit" disabled>Make it &amp; Post it</button>
+
+    <details>
+      <summary>Extra options (not needed)</summary>
+      <label class="opt">What is this tip about? (optional)
+        <input type="text" id="title" placeholder="e.g. Test your door stops">
+      </label>
+      <label class="opt">Tip number
+        <input type="number" id="tip" min="1" placeholder="automatic">
+      </label>
+      <label class="opt"><input type="checkbox" id="nopost"> Just make the video, don't post it</label>
+    </details>
+  </form>
+
+  <section id="progress" class="card hidden">
+    <div id="status-text"><span class="spinner"></span><span id="step">Uploading…</span></div>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="muted" id="progress-note">Keep this page open until the upload finishes.</div>
+  </section>
+
+  <section id="result" class="card hidden">
+    <div id="result-title" style="font-size:22px;font-weight:800"></div>
+    <div id="warning" class="note hidden"></div>
+    <ul class="posts" id="posts"></ul>
+    <video id="preview" controls playsinline class="hidden"></video>
+    <a class="btn hidden" id="download" href="#" download>Download video</a>
+    <details id="caption-box" class="hidden"><summary>Post text</summary><pre class="caption" id="caption"></pre></details>
+    <a class="btn" href="./" style="background:var(--gold);color:#000">Post another tip</a>
+  </section>
+</main>
+<script>
+// Repo is taken from the Pages address: <owner>.github.io/<repo>/
+const OWNER = location.hostname.split('.')[0];
+const REPO = location.pathname.split('/').filter(Boolean)[0] || '';
+const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
+const MAX_MB = 95;
+const $ = id => document.getElementById(id);
+
+// Setup link: …/#t=<key>  (the part after # never leaves the phone)
+const m = location.hash.match(/[#&]t=([^&]+)/);
+if (m) { localStorage.setItem('tipKey', decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname); }
+let KEY = localStorage.getItem('tipKey');
+
+function gh(path, opts = {}) {
+  return fetch(API + path, {
+    ...opts, cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + KEY, Accept: 'application/vnd.github+json',
+               'X-GitHub-Api-Version': '2022-11-28', ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+  }).then(async r => {
+    if (r.status === 401) { localStorage.removeItem('tipKey'); throw new Error('This phone\'s key stopped working. Ask for a new setup link.'); }
+    const body = r.status === 204 ? {} : await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(body.message || ('GitHub error ' + r.status)); e.status = r.status; throw e; }
+    return body;
+  });
+}
+const b64json = s => JSON.parse(decodeURIComponent(escape(atob(s.replace(/\n/g, '')))));
+const readPagesFile = path => gh(`/contents/${path}?ref=gh-pages`).then(f => b64json(f.content));
+
+function start() {
+  if (!KEY) { $('setup').classList.remove('hidden'); return; }
+  $('setup').classList.add('hidden');
+  $('form').classList.remove('hidden');
+  readPagesFile('state.json').then(s => $('next-tip').textContent = s.next_tip).catch(() => $('next-tip').textContent = '?');
+  const pending = localStorage.getItem('tipPending');
+  if (pending) { showProgress(); waitFor(pending); }
+}
+$('save-key').onclick = () => { const v = $('key').value.trim(); if (v) { localStorage.setItem('tipKey', v); KEY = v; start(); } };
+
+const input = $('video'), go = $('go');
+input.addEventListener('change', () => {
+  const f = input.files[0];
+  if (!f) return;
+  $('pick').classList.add('has-file');
+  $('pick-title').textContent = '✓ Video chosen';
+  $('pick-sub').textContent = f.name + ' · ' + (f.size / 1048576).toFixed(0) + ' MB';
+  go.disabled = f.size > MAX_MB * 1048576;
+  if (go.disabled) $('pick-sub').textContent += ' — too big (max ' + MAX_MB + ' MB). Try a shorter clip.';
+});
+
+function setBar(p) { $('bar').style.transform = `scaleX(${p})`; }
+function showProgress() { $('form').classList.add('hidden'); $('progress').classList.remove('hidden'); }
+
+function readBase64(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result.slice(r.result.indexOf(',') + 1));
+    r.onerror = () => rej(new Error('Could not read the video on this phone.'));
+    r.readAsDataURL(file);
+  });
+}
+
+function uploadBlob(b64) {  // XHR so we get an upload progress bar
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', API + '/git/blobs');
+    x.setRequestHeader('Authorization', 'Bearer ' + KEY);
+    x.setRequestHeader('Accept', 'application/vnd.github+json');
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.upload.onprogress = e => { if (e.lengthComputable) { const p = e.loaded / e.total;
+      setBar(p * 0.9); $('step').textContent = 'Uploading… ' + Math.round(p * 100) + '%'; } };
+    x.onload = () => { let b = {}; try { b = JSON.parse(x.responseText); } catch {}
+      x.status < 300 ? res(b.sha) : rej(new Error(b.message || 'Upload failed (' + x.status + '). Please try again.')); };
+    x.onerror = () => rej(new Error('Lost connection while uploading. Please try again.'));
+    x.send(JSON.stringify({ content: b64, encoding: 'base64' }));
+  });
+}
+
+async function addToQueue(id, ext, blobSha, opts) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const ref = await gh('/git/ref/heads/inbox');
+    const head = await gh('/git/commits/' + ref.object.sha);
+    const tree = await gh('/git/trees', { method: 'POST', body: JSON.stringify({
+      base_tree: head.tree.sha,
+      tree: [{ path: `inbox/${id}${ext}`, mode: '100644', type: 'blob', sha: blobSha },
+             { path: `inbox/${id}.json`, mode: '100644', type: 'blob', content: JSON.stringify(opts) }] }) });
+    const commit = await gh('/git/commits', { method: 'POST', body: JSON.stringify({
+      message: 'New tip video ' + id, tree: tree.sha, parents: [ref.object.sha] }) });
+    try { await gh('/git/refs/heads/inbox', { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) }); return; }
+    catch (e) { if (e.status !== 422) throw e; }  // queue moved under us: retry on top
+  }
+  throw new Error('Could not add the video to the queue. Please try again.');
+}
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = input.files[0];
+  if (!f) return;
+  showProgress();
+  try {
+    $('step').textContent = 'Getting the video ready…';
+    const b64 = await readBase64(f);
+    const sha = await uploadBlob(b64);
+    $('step').textContent = 'Adding it to the queue…';
+    const d = new Date(), pad = n => String(n).padStart(2, '0');
+    const id = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${Math.random().toString(16).slice(2, 6)}`;
+    const ext = (f.name.match(/\.[a-z0-9]+$/i) || ['.mov'])[0].toLowerCase();
+    const tip = parseInt($('tip').value, 10);
+    await addToQueue(id, ext, sha, { title: $('title').value.trim(), tip: tip > 0 ? tip : null,
+                                     post: !$('nopost').checked, name: f.name });
+    localStorage.setItem('tipPending', id);
+    waitFor(id);
+  } catch (err) { fail(err.message); }
+});
+
+function waitFor(id) {
+  const started = Date.now();
+  setBar(0.92);
+  $('step').textContent = 'Uploaded! Now editing your video…';
+  $('progress-note').textContent = 'This takes about 3–5 minutes. You can close this page — it will still post. Open it again to see the result.';
+  const tick = () => readPagesFile(`results/${id}.json`).then(r => {
+    if (r.status === 'working') { $('step').textContent = r.step || 'Working…'; setBar(0.97); return setTimeout(tick, 8000); }
+    localStorage.removeItem('tipPending');
+    r.status === 'error' ? fail(r.error) : done(r);
+  }).catch(err => {
+    if (err.status !== 404 && !/key/.test(err.message)) console.warn(err);
+    if (err.message.includes('key')) return fail(err.message);
+    if (Date.now() - started > 45 * 60000) { localStorage.removeItem('tipPending'); return fail('This is taking much longer than normal. Check back later or try again.'); }
+    setTimeout(tick, 10000);
+  });
+  tick();
+}
+
+function done(r) {
+  $('progress').classList.add('hidden');
+  $('form').classList.add('hidden');
+  $('result').classList.remove('hidden');
+  const posts = r.posts || [];
+  const allOk = posts.length && posts.every(p => p.ok);
+  $('result-title').textContent = allOk ? '🎉 Posted! Tip #' + r.tip_no + ' is on its way.' : 'Tip #' + r.tip_no + ': ' + r.title;
+  if (r.warning) { $('warning').textContent = r.warning; $('warning').classList.remove('hidden'); }
+  posts.forEach(p => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="${p.ok ? 'ok' : 'bad'}">${p.ok ? '✓' : '✗'}</span> `;
+    li.append(p.channel + ' — ' + p.message);
+    $('posts').append(li);
+  });
+  ['preview', 'download', 'caption-box'].forEach(i => $(i).classList.remove('hidden'));
+  $('preview').src = r.video_url;
+  $('preview').poster = r.cover_url;
+  $('download').href = r.video_url;
+  $('caption').textContent = r.caption;
+}
+
+function fail(msg) {
+  $('progress').classList.add('hidden');
+  $('form').classList.add('hidden');
+  $('result').classList.remove('hidden');
+  $('result-title').textContent = 'Something went wrong';
+  $('warning').textContent = msg;
+  $('warning').classList.add('err');
+  $('warning').classList.remove('hidden');
+}
+
+start();
+</script>
+</body>
+</html>

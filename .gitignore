@@ -1,0 +1,12 @@
+.env
+.venv/
+uploads/
+output/
+models/
+state.json
+__pycache__/
+.video-host/
+.claude/
+.DS_Store
+.impeccable/
+fonts/Montserrat.ttf
