@@ -234,7 +234,7 @@ function waitFor(id) {
   const started = Date.now();
   setBar(0.92);
   $('step').textContent = 'Uploaded! Now editing your video…';
-  $('progress-note').textContent = 'This takes about 3–5 minutes. You can close this page — it will still post. Open it again to see the result.';
+  $('progress-note').textContent = 'This takes about 5–10 minutes. You can close this page — it will still post. Open it again to see the result.';
   const tick = () => readPagesFile(`results/${id}.json`).then(r => {
     if (r.status === 'working') { $('step').textContent = r.step || 'Working…'; setBar(0.97); return setTimeout(tick, 8000); }
     localStorage.removeItem('tipPending');
