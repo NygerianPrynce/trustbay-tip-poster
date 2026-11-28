@@ -112,7 +112,8 @@
 const OWNER = location.hostname.split('.')[0];
 const REPO = location.pathname.split('/').filter(Boolean)[0] || '';
 const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-const MAX_MB = 95;
+const MAX_MB = 400;
+const CHUNK = 20 * 1048576;  // GitHub refuses single uploads much bigger than ~30 MB
 const $ = id => document.getElementById(id);
 
 // Setup link: …/#t=<key>  (the part after # never leaves the phone)
@@ -159,24 +160,23 @@ input.addEventListener('change', () => {
 function setBar(p) { $('bar').style.transform = `scaleX(${p})`; }
 function showProgress() { $('form').classList.add('hidden'); $('progress').classList.remove('hidden'); }
 
-function readBase64(file) {
+function readBase64(blob) {
   return new Promise((res, rej) => {
     const r = new FileReader();
     r.onload = () => res(r.result.slice(r.result.indexOf(',') + 1));
     r.onerror = () => rej(new Error('Could not read the video on this phone.'));
-    r.readAsDataURL(file);
+    r.readAsDataURL(blob);
   });
 }
 
-function uploadBlob(b64) {  // XHR so we get an upload progress bar
+function uploadBlob(b64, onProgress) {  // XHR so we get an upload progress bar
   return new Promise((res, rej) => {
     const x = new XMLHttpRequest();
     x.open('POST', API + '/git/blobs');
     x.setRequestHeader('Authorization', 'Bearer ' + KEY);
     x.setRequestHeader('Accept', 'application/vnd.github+json');
     x.setRequestHeader('Content-Type', 'application/json');
-    x.upload.onprogress = e => { if (e.lengthComputable) { const p = e.loaded / e.total;
-      setBar(p * 0.9); $('step').textContent = 'Uploading… ' + Math.round(p * 100) + '%'; } };
+    x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
     x.onload = () => { let b = {}; try { b = JSON.parse(x.responseText); } catch {}
       x.status < 300 ? res(b.sha) : rej(new Error(b.message || 'Upload failed (' + x.status + '). Please try again.')); };
     x.onerror = () => rej(new Error('Lost connection while uploading. Please try again.'));
@@ -184,13 +184,13 @@ function uploadBlob(b64) {  // XHR so we get an upload progress bar
   });
 }
 
-async function addToQueue(id, ext, blobSha, opts) {
+async function addToQueue(id, shas, opts) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const ref = await gh('/git/ref/heads/inbox');
     const head = await gh('/git/commits/' + ref.object.sha);
     const tree = await gh('/git/trees', { method: 'POST', body: JSON.stringify({
       base_tree: head.tree.sha,
-      tree: [{ path: `inbox/${id}${ext}`, mode: '100644', type: 'blob', sha: blobSha },
+      tree: [...shas.map((sha, i) => ({ path: `inbox/${id}/part-${String(i).padStart(3, '0')}`, mode: '100644', type: 'blob', sha })),
              { path: `inbox/${id}.json`, mode: '100644', type: 'blob', content: JSON.stringify(opts) }] }) });
     const commit = await gh('/git/commits', { method: 'POST', body: JSON.stringify({
       message: 'New tip video ' + id, tree: tree.sha, parents: [ref.object.sha] }) });
@@ -207,14 +207,23 @@ $('form').addEventListener('submit', async e => {
   showProgress();
   try {
     $('step').textContent = 'Getting the video ready…';
-    const b64 = await readBase64(f);
-    const sha = await uploadBlob(b64);
+    const n = Math.ceil(f.size / CHUNK), shas = [];
+    for (let i = 0; i < n; i++) {
+      const b64 = await readBase64(f.slice(i * CHUNK, (i + 1) * CHUNK));
+      for (let attempt = 0; ; attempt++) {
+        try {
+          shas.push(await uploadBlob(b64, p => { const t = (i + p) / n;
+            setBar(t * 0.9); $('step').textContent = 'Uploading… ' + Math.round(t * 100) + '%'; }));
+          break;
+        } catch (err) { if (attempt >= 2) throw err; await new Promise(r => setTimeout(r, 3000)); }
+      }
+    }
     $('step').textContent = 'Adding it to the queue…';
     const d = new Date(), pad = n => String(n).padStart(2, '0');
     const id = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${Math.random().toString(16).slice(2, 6)}`;
     const ext = (f.name.match(/\.[a-z0-9]+$/i) || ['.mov'])[0].toLowerCase();
     const tip = parseInt($('tip').value, 10);
-    await addToQueue(id, ext, sha, { title: $('title').value.trim(), tip: tip > 0 ? tip : null,
+    await addToQueue(id, shas, { ext, title: $('title').value.trim(), tip: tip > 0 ? tip : null,
                                      post: !$('nopost').checked, name: f.name });
     localStorage.setItem('tipPending', id);
     waitFor(id);

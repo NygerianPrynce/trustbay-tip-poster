@@ -124,8 +124,13 @@ def remove_from_inbox(paths: list[str]):
 def handle(jid: str, opts: dict, vids: list[str], cfg: dict):
     if not vids:
         raise RuntimeError("The video file didn't arrive. Please upload it again.")
-    src = WORK / Path(vids[0]).name
-    src.write_bytes(git("show", f"origin/inbox:{vids[0]}", binary=True))
+    ext = opts.get("ext") or ".mov"
+    if not ext.startswith(".") or len(ext) > 6:
+        ext = ".mov"
+    src = WORK / f"{jid}{ext}"
+    with src.open("wb") as fh:  # the phone uploads in 20 MB parts
+        for part in sorted(vids):
+            fh.write(git("show", f"origin/inbox:{part}", binary=True))
 
     state = read_state()
     tip = int(opts.get("tip") or state.get("next_tip", 1))
@@ -190,7 +195,7 @@ def main():
         job = jobs[0]
         tried.add(job)
         jid = Path(job).stem
-        vids = [n for n in names if Path(n).stem == jid and not n.endswith(".json")]
+        vids = [n for n in names if n.startswith(f"inbox/{jid}/")]
         print(f"=== {jid} ({vids})", flush=True)
         try:
             opts = json.loads(git("show", f"origin/inbox:{job}"))
