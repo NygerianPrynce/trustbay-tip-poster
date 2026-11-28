@@ -1,0 +1,64 @@
+name: Make tip videos
+
+# Dad's upload page commits each video to the `inbox` branch. This runs on every
+# upload and works through the whole queue, one video at a time.
+on:
+  push:
+    branches: [inbox]
+  workflow_dispatch:
+
+concurrency:
+  group: tip-queue
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+
+      - run: pip install -q -r requirements-ci.txt
+
+      - name: Cache speech-to-text
+        id: whisper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/whisper-bin
+            models/ggml-base.en.bin
+          key: whisper-1.9.5-base-en-${{ runner.os }}
+
+      - name: Build speech-to-text (first run only)
+        if: steps.whisper.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch v1.9.5 https://github.com/ggml-org/whisper.cpp /tmp/whisper
+          cmake -S /tmp/whisper -B /tmp/whisper/build -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON
+          cmake --build /tmp/whisper/build -j 4 --target whisper-cli
+          mkdir -p ~/whisper-bin models
+          cp /tmp/whisper/build/bin/whisper-cli ~/whisper-bin/
+          curl -sSfL -o models/ggml-base.en.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+
+      - run: echo "$HOME/whisper-bin" >> "$GITHUB_PATH"
+
+      - name: Edit and post every video in the queue
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python ci/run_queue.py
