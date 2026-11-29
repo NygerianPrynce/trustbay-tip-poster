@@ -5,6 +5,7 @@ name: Make tip videos
 on:
   push:
     branches: [inbox]
+  # changes to the upload page go live without waiting for the next video
   workflow_dispatch:
 
 concurrency:

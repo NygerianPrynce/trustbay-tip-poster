@@ -209,6 +209,8 @@ def main():
             push_site(f"Error on {jid}")
         remove_from_inbox([job, *vids])
         fetch()
+    if not tried:  # nothing to edit: just publish the latest upload page
+        push_site("Update upload page")
     print("Queue empty.")
 
 
