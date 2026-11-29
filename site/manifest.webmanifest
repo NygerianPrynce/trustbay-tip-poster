@@ -3,7 +3,7 @@
   "short_name": "Post a Tip",
   "start_url": "./",
   "scope": "./",
-  "display": "standalone",
+  "display": "browser",
   "background_color": "#040608",
   "theme_color": "#040608",
   "icons": [
