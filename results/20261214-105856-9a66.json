@@ -1,0 +1,6 @@
+{
+  "status": "error",
+  "error": "Something went wrong making the video: Command failed: whisper-cli -m /home/runner/work/trustbay-tip-poster/trustbay-tip-poster/models/ggml-base.en.bin...\n",
+  "id": "20261214-105856-9a66",
+  "updated": "2026-12-14T16:59:43Z"
+}
